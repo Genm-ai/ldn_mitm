@@ -155,6 +155,7 @@ namespace ams::mitm::ldn {
     class LANDiscovery {
         public:
             static const int DefaultPort = 11452;
+            static_assert(DefaultPort == LDN_DISCOVERY_PORT);
             /* Relay re-announce interval; must stay under the server's 60s idle timeout. */
             static constexpr s64 RelayBeaconIntervalMs = 5000;
             /* Latency probes run on their own faster cadence. Sharing the

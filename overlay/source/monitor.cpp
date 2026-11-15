@@ -11,6 +11,10 @@
 #include "monitor_player_filter.hpp"
 #include "monitor_target_generation.hpp"
 
+/* Wire layout shared with the sysmodule; every constant is static_asserted
+ * against the real nn::ldn structs in ldn_mitm/source/ldn_types.hpp. */
+#include "ldn_layout.h"
+
 #include <switch.h>
 
 #include <arpa/inet.h>
@@ -1882,34 +1886,34 @@ static bool LdnDecompress(const u8 *in, size_t inLen, u8 *out, size_t expect) {
 /* NetworkInfo(≥0x480)-> 房间条目 + 会话标识(去重用) */
 static bool ParseNetworkInfo(const u8 *p, size_t len, MonitorRoom *out,
                              char *sessionTag, size_t tagN) {
-    if (len < 0x480)
+    if (len < LDN_NETWORK_INFO_SIZE)
         return false;
     memset(out, 0, sizeof(*out));
     char cid[20];
     for (int i = 0; i < 8; i++)
-        snprintf(cid + i * 2, 3, "%02X", p[7 - i]);   /* 小端 8 字节 -> 标题ID */
+        snprintf(cid + i * 2, 3, "%02X", p[LDN_OFF_INTENT_ID + (7 - i)]);   /* 小端 8 字节 -> 标题ID */
 
-    /* NetworkInfo: advertiseDataSize @ 0x26a, data @ 0x26c; the first
-     * NodeInfo's playerName (host) starts at 0x74. */
+    /* Offsets come from ldn_layout.h: advertiseDataSize @ 0x26A, data @ 0x26C;
+     * the first NodeInfo's playerName (host) starts at 0x74. */
     char advertiseHex[MonitorTitleResolver::kAdvertiseDataMaxHex + 1] = {};
-    size_t advertiseSize = (size_t)p[0x26A] | ((size_t)p[0x26B] << 8);
+    size_t advertiseSize = (size_t)p[LDN_OFF_ADVERTISE_SIZE] | ((size_t)p[LDN_OFF_ADVERTISE_SIZE + 1] << 8);
     if (advertiseSize > MonitorTitleResolver::kAdvertiseDataMaxBytes)
         advertiseSize = MonitorTitleResolver::kAdvertiseDataMaxBytes;
-    if (0x26C + advertiseSize > len)
+    if (LDN_OFF_ADVERTISE_DATA + advertiseSize > len)
         advertiseSize = 0;
     static const char kHex[] = "0123456789abcdef";
     for (size_t i = 0; i < advertiseSize; i++) {
-        const u8 byte = p[0x26C + i];
+        const u8 byte = p[LDN_OFF_ADVERTISE_DATA + i];
         advertiseHex[i * 2] = kHex[byte >> 4];
         advertiseHex[i * 2 + 1] = kHex[byte & 0x0F];
     }
     char hostName[MONITOR_PLAYER_LEN + 1] = {};
-    memcpy(hostName, p + 0x74, MONITOR_PLAYER_LEN);
+    memcpy(hostName, p + LDN_NODE_OFFSET(0, LDN_NODE_OFF_USER_NAME), MONITOR_PLAYER_LEN);
     hostName[MONITOR_PLAYER_LEN] = 0;
     FormatGameName(cid, advertiseHex, hostName, out->game, sizeof(out->game));
 
-    u32 maxN = p[0x66];
-    u32 cnt = p[0x67];
+    u32 maxN = p[LDN_OFF_NODE_COUNT_MAX];
+    u32 cnt = p[LDN_OFF_NODE_COUNT];
     if (maxN > 8) maxN = 8;
     if (cnt > 8) cnt = 8;
     out->players = cnt;
@@ -1918,8 +1922,8 @@ static bool ParseNetworkInfo(const u8 *p, size_t len, MonitorRoom *out,
         /* 与 lpm_main.py 一致:sessionId = payload[16:32] 的 hex;
            全零时退回标题ID 做标识。 */
         bool allZero = true;
-        for (int i = 0; i < 16; i++) {
-            if (p[16 + i]) {
+        for (int i = 0; i < LDN_SESSION_ID_SIZE; i++) {
+            if (p[LDN_OFF_SESSION_ID + i]) {
                 allZero = false;
                 break;
             }
@@ -1927,9 +1931,9 @@ static bool ParseNetworkInfo(const u8 *p, size_t len, MonitorRoom *out,
         if (allZero) {
             snprintf(sessionTag, tagN, "%s", cid);
         } else {
-            char tag[33];
-            for (int i = 0; i < 16; i++)
-                snprintf(tag + i * 2, 3, "%02x", p[16 + i]);
+            char tag[LDN_SESSION_ID_SIZE * 2 + 1];
+            for (int i = 0; i < LDN_SESSION_ID_SIZE; i++)
+                snprintf(tag + i * 2, 3, "%02x", p[LDN_OFF_SESSION_ID + i]);
             snprintf(sessionTag, tagN, "%s", tag);
         }
         snprintf(out->sessionId, sizeof(out->sessionId), "%s", sessionTag);
@@ -1938,14 +1942,14 @@ static bool ParseNetworkInfo(const u8 *p, size_t len, MonitorRoom *out,
      * 步长 0x40:isConnected @+11、userName[33] @+12)。只读取 nodeCount
      * 范围内的槽位;固定数组后面的槽可能保留上一个房间的旧昵称/连接位,
      * 是切换房间或服务器后偶发串名的来源。主机(AP, nodes[0])排最前。 */
-    if (len >= 0x68 + (size_t)cnt * 0x40) {
+    if (len >= LDN_OFF_NODES + (size_t)cnt * LDN_NODE_INFO_SIZE) {
         u8 pn = 0;
         for (u32 i = 0; i < cnt && pn < MONITOR_MAX_PLAYERS; i++) {
-            const u8 *nd = p + 0x68 + (size_t)i * 0x40;
-            if (!MonitorPlayerFilter::IncludeConnectedSlot(i, cnt, nd[11] == 1))
+            const u8 *nd = p + LDN_NODE_OFFSET(i, 0);
+            if (!MonitorPlayerFilter::IncludeConnectedSlot(i, cnt, nd[LDN_NODE_OFF_IS_CONNECTED] == 1))
                 continue;
             char nm[MONITOR_PLAYER_LEN];
-            memcpy(nm, nd + 12, MONITOR_PLAYER_LEN - 1);
+            memcpy(nm, nd + LDN_NODE_OFF_USER_NAME, MONITOR_PLAYER_LEN - 1);
             nm[MONITOR_PLAYER_LEN - 1] = 0;
             if (nm[0]) {
                 bool dup = false;
@@ -1977,7 +1981,7 @@ static bool ParseLdnResponse(const u8 *pkt, size_t len, MonitorRoom *room,
     const u8 *udp = pkt + ihl;
     u32 sport = ((u32)udp[0] << 8) | udp[1];
     u32 dport = ((u32)udp[2] << 8) | udp[3];
-    if (sport != 11452 || dport != 11452)
+    if (sport != LDN_DISCOVERY_PORT || dport != LDN_DISCOVERY_PORT)
         return false;
     size_t udpLen = ((size_t)udp[4] << 8) | udp[5];
     if (udpLen < 8)
@@ -1986,24 +1990,28 @@ static bool ParseLdnResponse(const u8 *pkt, size_t len, MonitorRoom *room,
     if (body > len - ihl - 8)
         body = len - ihl - 8;
     const u8 *ldn = udp + 8;
-    if (body < 12)
+    if (body < LDN_PACKET_HEADER_SIZE)
         return false;
-    if (ldn[0] != 0x00 || ldn[1] != 0x14 || ldn[2] != 0x45 || ldn[3] != 0x11)
+    const u32 magic = static_cast<u32>(ldn[LDN_PKT_OFF_MAGIC]) |
+                      (static_cast<u32>(ldn[LDN_PKT_OFF_MAGIC + 1]) << 8) |
+                      (static_cast<u32>(ldn[LDN_PKT_OFF_MAGIC + 2]) << 16) |
+                      (static_cast<u32>(ldn[LDN_PKT_OFF_MAGIC + 3]) << 24);
+    if (magic != LDN_PACKET_MAGIC)
         return false;
-    if (ldn[4] != 1)                       /* type 1 = NetworkInfo 响应 */
+    if (ldn[LDN_PKT_OFF_TYPE] != LDN_PKT_TYPE_SCAN_RESP)   /* type 1 = NetworkInfo 响应 */
         return false;
-    size_t bodyLen   = (size_t)ldn[6] | ((size_t)ldn[7] << 8);
-    size_t decompLen = (size_t)ldn[8] | ((size_t)ldn[9] << 8);
-    if (bodyLen > body - 12)
+    size_t bodyLen   = (size_t)ldn[LDN_PKT_OFF_LENGTH] | ((size_t)ldn[LDN_PKT_OFF_LENGTH + 1] << 8);
+    size_t decompLen = (size_t)ldn[LDN_PKT_OFF_DECOMP_LENGTH] | ((size_t)ldn[LDN_PKT_OFF_DECOMP_LENGTH + 1] << 8);
+    if (bodyLen > body - LDN_PACKET_HEADER_SIZE)
         return false;
 
     /* This parser is only called by the single monitor worker. Keep the
      * decompression scratch off its stack; older ovlloader builds provide a
      * smaller/less forgiving thread stack than current builds. */
     static u8 tmp[8192];
-    const u8 *info = ldn + 12;
+    const u8 *info = ldn + LDN_PACKET_HEADER_SIZE;
     size_t infoLen = bodyLen;
-    if (ldn[5] == 1) {                     /* 压缩 */
+    if (ldn[LDN_PKT_OFF_COMPRESSED] == 1) {   /* 压缩 */
         if (!LdnDecompress(info, bodyLen, tmp, decompLen))
             return false;
         info = tmp;

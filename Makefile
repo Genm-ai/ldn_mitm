@@ -13,6 +13,10 @@ ATMOSPHERE_PATCH := docs/atmosphere-libs-mitm-domain-id-collision.patch
 
 # libstratosphere miscompiles under gcc >= 16 (the console wedges when an LDN
 # session ends). Build with devkitA64 r29.2 / gcc 15.2.0.
+# `make test` only runs the host-side overlay tests, so it skips this check.
+TEST_ONLY := $(filter test,$(MAKECMDGOALS))
+
+ifndef TEST_ONLY
 GCC_PREFIX := $(if $(PREFIX),$(PREFIX),aarch64-none-elf-)
 GCC_MAJOR := $(shell ($(GCC_PREFIX)gcc -dumpversion 2>/dev/null || $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-gcc -dumpversion 2>/dev/null) | cut -d. -f1)
 ifeq ($(shell test "$(GCC_MAJOR)" -ge 16 2>/dev/null && echo yes),yes)
@@ -22,8 +26,16 @@ $(warning gcc >= 16 - LDN sessions freeze the console when they end.)
 $(warning Use devkitA64 r29.2 / gcc 15.2.0.)
 $(warning ==========================================================)
 endif
+endif
 
 all: PACK
+
+#---------------------------------------------------------------------------------
+# Host-side unit tests (overlay/tests). Needs an ordinary C++ compiler, not
+# devkitPro, so this works on a build machine without the Switch toolchain.
+#---------------------------------------------------------------------------------
+test:
+	$(MAKE) -C overlay test
 
 clean: $(SUBFOLDERS)
 	@ rm -rf $(OUTDIR)

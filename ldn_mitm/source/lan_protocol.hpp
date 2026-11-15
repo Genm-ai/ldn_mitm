@@ -1,5 +1,7 @@
 #pragma once
 #include "debug.hpp"
+#include "ldn_layout.h"
+#include <cstddef>
 #include <functional>
 
 enum class LANPacketType : u8 {
@@ -34,10 +36,27 @@ struct LANPacketHeader {
     /* Per-socket send counter; 0 = unstamped (stock builds). */
     u16 seq;
 };
+
+/* The overlay's UDP room scanner (overlay/source/monitor.cpp) decodes this
+   header from raw bytes, so its layout is part of the shared contract. */
+static_assert(sizeof(LANPacketHeader) == LDN_PACKET_HEADER_SIZE);
+static_assert(offsetof(LANPacketHeader, magic) == LDN_PKT_OFF_MAGIC);
+static_assert(offsetof(LANPacketHeader, type) == LDN_PKT_OFF_TYPE);
+static_assert(offsetof(LANPacketHeader, compressed) == LDN_PKT_OFF_COMPRESSED);
+static_assert(offsetof(LANPacketHeader, length) == LDN_PKT_OFF_LENGTH);
+static_assert(offsetof(LANPacketHeader, decompress_length) == LDN_PKT_OFF_DECOMP_LENGTH);
+static_assert(offsetof(LANPacketHeader, seq) == LDN_PKT_OFF_SEQ);
+static_assert(static_cast<u8>(LANPacketType::Scan) == LDN_PKT_TYPE_SCAN);
+static_assert(static_cast<u8>(LANPacketType::ScanResp) == LDN_PKT_TYPE_SCAN_RESP);
+static_assert(static_cast<u8>(LANPacketType::Connect) == LDN_PKT_TYPE_CONNECT);
+static_assert(static_cast<u8>(LANPacketType::SyncNetwork) == LDN_PKT_TYPE_SYNC_NETWORK);
+static_assert(static_cast<u8>(LANPacketType::RelayHeartbeat) == LDN_PKT_TYPE_RELAY_HEARTBEAT);
+static_assert(static_cast<u8>(LANPacketType::RelayBye) == LDN_PKT_TYPE_RELAY_BYE);
 class LanSocket {
     protected:
         static const int BufferSize = 2048;
         static const u32 LANMagic = 0x11451400;
+        static_assert(LANMagic == LDN_PACKET_MAGIC);
         int fd;
         u8 buffer[BufferSize];
         u16 recvSize;
