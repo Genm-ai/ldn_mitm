@@ -26,6 +26,23 @@ $(warning gcc >= 16 - LDN sessions freeze the console when they end.)
 $(warning Use devkitA64 r29.2 / gcc 15.2.0.)
 $(warning ==========================================================)
 endif
+
+# libstratosphere 1.12.2 (FW 23.5.0) calls the renamed pgl API
+# pglEventObserverGetShellEvent, which only exists in libnx >= a13cd192
+# (2026-09-15). Every devkitPro image/package built before that ships the
+# old pglEventObserverGetProcessEvent, so the build would die with
+# "undefined reference to pglEventObserverGetShellEvent" only at link time.
+# Fail fast with the fix instead. Skipped for `make clean` (no toolchain).
+ifneq ($(strip $(MAKECMDGOALS)),clean)
+LIBNX_PGL_H := $(subst \,/,$(strip $(DEVKITPRO)))/libnx/include/switch/services/pgl.h
+ifneq ($(strip $(DEVKITPRO)),)
+ifneq ($(wildcard $(LIBNX_PGL_H)),)
+ifeq ($(shell grep -q pglEventObserverGetShellEvent "$(LIBNX_PGL_H)" 2>/dev/null && echo yes),)
+$(error libnx is too old for Atmosphere-libs 1.12.2: $(LIBNX_PGL_H) has no pglEventObserverGetShellEvent. Install libnx master (>= a13cd192, 2026-09-15) before building: git clone https://github.com/switchbrew/libnx && make -C libnx -j8 PREFIX="$(GCC_PREFIX)" && make -C libnx install)
+endif
+endif
+endif
+endif
 endif
 
 all: PACK

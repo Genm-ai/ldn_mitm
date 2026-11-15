@@ -102,7 +102,8 @@ make -j8
 
 - `docs/atmosphere-libs-mitm-domain-id-collision.patch` 在 `75c6889` 上 `git apply --check` **仍可通过**；
 - 版本门禁变为 `MaxMajor=23, MaxMinor=5`，`current=23.5.0 <= 23.5.0` → 放行；
-- 没有改动 ldn_mitm 自身任何源码；
+- 没有改动 ldn_mitm 自身任何源码（只改了 `Makefile` 的构建前置检查，见 §4）；
+- 编译依赖变新了：`libstratosphere` 1.12.2 需要 **libnx ≥ a13cd192**，见 §4；
 - 不存在第二道版本门禁：`ams::CheckApiVersion()`（runtime < build 就 abort）在 ldn_mitm 里**没有被调用**
   （全仓只有 `ams_exosphere_api.hpp` 里的定义），所以用 1.12.2 的 libs 编译、跑在 1.12.1/1.12.2 的
   运行时上都不会因为「编译版本比运行版本新」而 abort。
@@ -110,13 +111,56 @@ make -j8
 > 注意：升级 submodule 后必须**重新编译**，直接换 submodule 而不重建 exefs.nsp 没有任何效果——
 > `Version_Max` 是编译进二进制的常量。
 
-## 4. 不推荐的做法
+## 4. 构建前置：libnx 必须 ≥ 2026-09-15（`a13cd192`）
+
+升到 `75c6889` 后，`libstratosphere` 会引用**重命名后的 pgl API**
+（`libstratosphere/source/pgl/pgl_remote_event_observer.hpp`）：
+
+```c
+R_RETURN(::pglEventObserverGetShellEvent(std::addressof(m_observer), std::addressof(ev)));
+```
+
+旧 libnx 里这个函数叫 `pglEventObserverGetProcessEvent`（v4.11.0 仍是旧名），
+所以拿老 devkitPro 镜像（含 r29.2 / `20260219`）直接 `make`，会在**链接期**报
+`undefined reference to pglEventObserverGetShellEvent` —— 光升 submodule 编不出来。
+
+作者自己的 nightly 就是这么解决的（`.github/workflows/nightly.yml`）：
+
+```yaml
+container: devkitpro/devkita64:20260219        # r29.2 / gcc 15.2.0
+- name: update Atmosphere-libs
+  run: git -C Atmosphere-libs fetch --all && git -C Atmosphere-libs reset --hard origin/master
+- name: Install libnx master (before building)
+  run: |
+    git clone https://github.com/switchbrew/libnx /tmp/libnx
+    make -C /tmp/libnx -j8 PREFIX="ccache aarch64-none-elf-"
+    make -C /tmp/libnx install
+- name: Install switch-curl
+  run: dkp-pacman -S --noconfirm --needed switch-curl
+```
+
+本仓库的 `Makefile` 现在会**在编译前**检查
+`$DEVKITPRO/libnx/include/switch/services/pgl.h`，缺 `pglEventObserverGetShellEvent`
+就直接报错并给出安装命令，不再等到链接期才炸。
+
+手工装 libnx（宿主机，用 devkitA64 的 gcc）：
+
+```bash
+git clone https://github.com/switchbrew/libnx
+make -C libnx -j8 PREFIX=aarch64-none-elf-
+make -C libnx install
+```
+
+> 另外 `overlay` 链了 `switch-curl`（订阅/HTTPS），构建机没装会在 curl 头文件或链接处报错，
+> `dkp-pacman -S switch-curl` 补上即可。
+
+## 5. 不推荐的做法
 
 如果暂时不能升级 submodule，可以在旧 libs 上改 `hos_version_api.cpp` 放行更高 major
 （例如把判定改成 `major <= MaxMajor + 1`）。这会让 libstratosphere 在它并不认识的固件上跑，
 IPC 结构/命令号可能与旧版不符；对 mitm sysmodule 来说风险很高，只应作为临时验证手段，不要发布。
 
-## 5. 复现验证清单
+## 6. 复现验证清单
 
 升级后应看到：
 
