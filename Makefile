@@ -13,6 +13,10 @@ ATMOSPHERE_PATCH := docs/atmosphere-libs-mitm-domain-id-collision.patch
 
 # libstratosphere miscompiles under gcc >= 16 (the console wedges when an LDN
 # session ends). Build with devkitA64 r29.2 / gcc 15.2.0.
+# `make test` only runs the host-side overlay tests, so it skips this check.
+TEST_ONLY := $(filter test,$(MAKECMDGOALS))
+
+ifndef TEST_ONLY
 GCC_PREFIX := $(if $(PREFIX),$(PREFIX),aarch64-none-elf-)
 GCC_MAJOR := $(shell ($(GCC_PREFIX)gcc -dumpversion 2>/dev/null || $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-gcc -dumpversion 2>/dev/null) | cut -d. -f1)
 ifeq ($(shell test "$(GCC_MAJOR)" -ge 16 2>/dev/null && echo yes),yes)
@@ -23,7 +27,32 @@ $(warning Use devkitA64 r29.2 / gcc 15.2.0.)
 $(warning ==========================================================)
 endif
 
+# libstratosphere 1.12.3 (FW 23.6.0; the pgl rename landed in 1.12.2) calls the renamed pgl API
+# pglEventObserverGetShellEvent, which only exists in libnx >= a13cd192
+# (2026-09-15). Every devkitPro image/package built before that ships the
+# old pglEventObserverGetProcessEvent, so the build would die with
+# "undefined reference to pglEventObserverGetShellEvent" only at link time.
+# Fail fast with the fix instead. Skipped for `make clean` (no toolchain).
+ifneq ($(strip $(MAKECMDGOALS)),clean)
+LIBNX_PGL_H := $(subst \,/,$(strip $(DEVKITPRO)))/libnx/include/switch/services/pgl.h
+ifneq ($(strip $(DEVKITPRO)),)
+ifneq ($(wildcard $(LIBNX_PGL_H)),)
+ifeq ($(shell grep -q pglEventObserverGetShellEvent "$(LIBNX_PGL_H)" 2>/dev/null && echo yes),)
+$(error libnx is too old for Atmosphere-libs 1.12.3: $(LIBNX_PGL_H) has no pglEventObserverGetShellEvent. Install libnx master (>= a13cd192, 2026-09-15) before building: git clone https://github.com/switchbrew/libnx && make -C libnx -j8 PREFIX="$(GCC_PREFIX)" && make -C libnx install)
+endif
+endif
+endif
+endif
+endif
+
 all: PACK
+
+#---------------------------------------------------------------------------------
+# Host-side unit tests (overlay/tests). Needs an ordinary C++ compiler, not
+# devkitPro, so this works on a build machine without the Switch toolchain.
+#---------------------------------------------------------------------------------
+test:
+	$(MAKE) -C overlay test
 
 clean: $(SUBFOLDERS)
 	@ rm -rf $(OUTDIR)

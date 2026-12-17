@@ -2,12 +2,25 @@
 .SUFFIXES:
 #---------------------------------------------------------------------------------
 
+# Host-side unit tests (tests/*_cpp) need an ordinary C++ compiler, not
+# devkitPro: the sources they cover are header-only. Run them with `make test`.
+HOST_CXX      ?= g++
+HOST_CXXFLAGS ?= -std=c++17 -O1 -Wall -Wextra -Werror
+BUILD_HOST    := build-host
+HOST_EXEEXT   := $(if $(filter Windows_NT,$(OS)),.exe,)
+
+# `make test` must not require DEVKITPRO, so the devkitPro half of this file is
+# skipped for that goal only.
+TEST_ONLY := $(filter test,$(MAKECMDGOALS))
+
+ifndef TEST_ONLY
 ifeq ($(strip $(DEVKITPRO)),)
 $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/devkitpro")
 endif
 
 TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
+endif
 
 #---------------------------------------------------------------------------------
 # TARGET is the name of the output
@@ -40,17 +53,20 @@ include $(DEVKITPRO)/libnx/switch_rules
 # Ignore submodule state for the dirty flag (see ldn_mitm/Makefile).
 # 版本串最终会经 IPC 塞进 32 字节的 LdnMitmVersion::raw,这里先截到 31 字符:
 # 浅克隆/CI 里 git describe 会退回 40 位 SHA,加上 -dirty 必然溢出。
+# Only needed for the .ovl build; `make test` must work without git/cut on PATH.
+ifndef TEST_ONLY
 TARGET_VERSION := $(shell (git describe --tags --always 2>/dev/null || echo unknown)$(git diff --quiet --ignore-submodules=all HEAD 2>/dev/null || echo -dirty) | cut -c1-31)
 VERSION_DEFINES	:= -DGITDESCVER="\"${TARGET_VERSION}\""
 
 APP_TITLE	:=	ldn_mitm
 APP_VERSION :=	${TARGET_VERSION}
+endif
 
 TARGET		:=	$(notdir $(CURDIR))
 BUILD		:=	build
 SOURCES		:=	source
 DATA		:=	data
-INCLUDES	:=	source include ../libtesla/include $(PORTLIBS)/include
+INCLUDES	:=	source include ../libtesla/include ../ldn_mitm/source $(PORTLIBS)/include
 
 NO_ICON		:=  1
 
@@ -166,7 +182,7 @@ ifneq ($(ROMFS),)
 	export NROFLAGS += --romfsdir=$(CURDIR)/$(ROMFS)
 endif
 
-.PHONY: $(BUILD) clean all
+.PHONY: $(BUILD) clean all test clean-test
 
 #---------------------------------------------------------------------------------
 all: $(BUILD)
@@ -178,7 +194,40 @@ $(BUILD):
 
 #---------------------------------------------------------------------------------
 clean:
-	@rm -fr $(BUILD) $(TARGET).ovl $(TARGET).nro $(TARGET).nacp $(TARGET).elf
+	@rm -fr $(BUILD) $(BUILD_HOST) $(TARGET).ovl $(TARGET).nro $(TARGET).nacp $(TARGET).elf
+
+#---------------------------------------------------------------------------------
+# Host-side unit tests: `make test` (no devkitPro needed).
+#
+# Every test is self-contained (it includes the header under test), so it builds
+# for the build machine with an ordinary C++ compiler. One .ran stamp per binary
+# keeps the runner shell-agnostic: it works under both sh and cmd.exe.
+#---------------------------------------------------------------------------------
+TEST_SRCS := $(wildcard tests/*_test.cpp)
+TEST_BINS := $(patsubst tests/%.cpp,$(BUILD_HOST)/%$(HOST_EXEEXT),$(TEST_SRCS))
+TEST_RAN  := $(addsuffix .ran,$(TEST_BINS))
+
+# Keep the binaries: make would otherwise treat them as intermediates and
+# delete them after the first run.
+.SECONDARY: $(TEST_BINS)
+
+$(BUILD_HOST)/%$(HOST_EXEEXT): tests/%.cpp | $(BUILD_HOST)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(CURDIR)/tests/host_shim -I$(CURDIR)/source -I$(CURDIR)/../ldn_mitm/source -o $@ $<
+
+# Plain `mkdir` (no -p) so the recipe works under both sh and cmd.exe.
+$(BUILD_HOST):
+	@mkdir $(BUILD_HOST)
+
+$(BUILD_HOST)/%.ran: $(BUILD_HOST)/%
+	@echo "== $*"
+	@"$<"
+	@echo done > $@
+
+test: $(TEST_RAN)
+	@echo "overlay: all $(words $(TEST_BINS)) host test(s) passed"
+
+clean-test:
+	@rm -fr $(BUILD_HOST)
 
 
 #---------------------------------------------------------------------------------

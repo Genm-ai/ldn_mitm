@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <stratosphere.hpp>
+#include "ldn_layout.h"
 
 namespace ams::mitm::ldn {
 
@@ -198,4 +199,33 @@ namespace ams::mitm::ldn {
 
     void NetworkInfo2NetworkConfig(NetworkInfo* info, NetworkConfig* out);
     void NetworkInfo2SecurityParameter(NetworkInfo* info, SecurityParameter* out);
+
+    /* The overlay (overlay/source/monitor.cpp) reads a raw ScanResp payload
+       byte-by-byte using the offsets in ldn_layout.h, because it links libnx +
+       libtesla rather than libstratosphere. Verify every shared constant here,
+       where the real structs are visible: a divergence becomes a compile error
+       instead of rooms silently mis-parsing on the console. */
+    static_assert(sizeof(NetworkInfo) == LDN_NETWORK_INFO_SIZE);
+    static_assert(sizeof(NetworkId) == LDN_OFF_COMMON);
+    static_assert(sizeof(IntentId) == LDN_INTENT_ID_SIZE);
+    static_assert(sizeof(SessionId) == LDN_SESSION_ID_SIZE);
+    static_assert(sizeof(CommonNetworkInfo) == LDN_COMMON_SIZE);
+    static_assert(sizeof(LdnNetworkInfo) == LDN_NETWORK_INFO_SIZE - LDN_OFF_LDN);
+
+    static_assert(offsetof(LdnNetworkInfo, nodeCountMax) == LDN_LDN_OFF_NODE_COUNT_MAX);
+    static_assert(offsetof(LdnNetworkInfo, nodeCount) == LDN_LDN_OFF_NODE_COUNT);
+    static_assert(offsetof(LdnNetworkInfo, nodes) == LDN_LDN_OFF_NODES);
+    static_assert(offsetof(LdnNetworkInfo, advertiseDataSize) == LDN_LDN_OFF_ADVERTISE_SIZE);
+    static_assert(offsetof(LdnNetworkInfo, advertiseData) == LDN_LDN_OFF_ADVERTISE_DATA);
+
+    static_assert(sizeof(NodeInfo) == LDN_NODE_INFO_SIZE);
+    static_assert(offsetof(NodeInfo, ipv4Address) == LDN_NODE_OFF_IPV4);
+    static_assert(offsetof(NodeInfo, macAddress) == LDN_NODE_OFF_MAC);
+    static_assert(offsetof(NodeInfo, nodeId) == LDN_NODE_OFF_NODE_ID);
+    static_assert(offsetof(NodeInfo, isConnected) == LDN_NODE_OFF_IS_CONNECTED);
+    static_assert(offsetof(NodeInfo, userName) == LDN_NODE_OFF_USER_NAME);
+
+    static_assert(NodeCountMax == LDN_NODE_COUNT_MAX);
+    static_assert(AdvertiseDataSizeMax == LDN_ADVERTISE_DATA_MAX);
+    static_assert(UserNameBytesMax == LDN_NODE_USER_NAME_MAX);
 }
